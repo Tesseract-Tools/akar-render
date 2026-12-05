@@ -272,16 +272,21 @@ static ShaderOutput *add_surface(ShaderGraph *graph, const SceneFile &file, cons
   };
 
   if (ImageTextureNode *tex = texture_node(i1(m, "texture", -1), true)) {
+    ShaderOutput *picture = tex->output("Color");
     if (i1(m, "tint", 0)) {
       /* A colour multiplied over the picture (Akar's tinted textures). */
       VectorMathNode *mul = graph->create_node<VectorMathNode>();
       mul->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
       mul->set_vector2(f3(m, "tint_color", one_float3()));
       graph->connect(tex->output("Color"), mul->input("Vector1"));
-      graph->connect(mul->output("Vector"), bsdf->input("Base Color"));
+      picture = mul->output("Vector");
     }
-    else {
-      graph->connect(tex->output("Color"), bsdf->input("Base Color"));
+    graph->connect(picture, bsdf->input("Base Color"));
+    if (emission > 0.0f && i1(m, "emission_texture", 0)) {
+      /* 1.0.11: a glowing picture (a TV screen, a sign) gives off its picture's colours, pixel by
+       * pixel, in place of the one "emission" colour (Akar 0.22.4 writes it). Before, it glowed one
+       * flat colour and the picture was lost under it. */
+      graph->connect(picture, bsdf->input("Emission Color"));
     }
     if (i1(m, "cutout", 0)) {
       const float alpha = f1(m, "alpha", 1.0f);
