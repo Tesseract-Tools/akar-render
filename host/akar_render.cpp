@@ -230,6 +230,11 @@ struct Built {
   int width = 1280, height = 720;
 };
 
+/* 1.0.14: what a screen that follows the exposure (emission_exposed) is multiplied by in the
+ * scene being built: 1 / the render's exposure, so its whites come out at the share of white it
+ * asks for, day or night; 0 while the model's brightness is measured (a screen isn't part of it). */
+static float g_screen_scale = 1.0f;
+
 /* 1.0.13: a reflection this sharp (a mirror at 0.02, glass at 0.03) is drawn as a perfect one.
  * It looks the same, and Cycles then marks its rays as singular: a glow that's only a look
  * (emission_lights="0") is seen in mirrors and glass that way, and not in the faint sheen every
@@ -253,7 +258,17 @@ static ShaderOutput *add_surface(ShaderGraph *graph, const SceneFile &file, cons
   bsdf->set_specular_ior_level(f1(m, "specular", 0.5f));
   bsdf->set_transmission_weight(f1(m, "transmission", 0.0f));
   bsdf->set_alpha(f1(m, "alpha", 1.0f));
-  const float emission = f1(m, "emission_strength", 0.0f);
+  float emission = f1(m, "emission_strength", 0.0f);
+  {
+    /* 1.0.14 (Akar 0.23.2; the night test, 6 Dec: at night a TV at 100 % burnt to white, its
+     * picture showing only at 0.3 %): a screen that only looks lit follows the render's exposure,
+     * as a photographer exposes for a screen: emission_exposed is the share of the picture's
+     * white its whites come out at. emission_strength (its brightness as before) is for older packs. */
+    const float exposed = f1(m, "emission_exposed", -1.0f);
+    if (emission > 0.0f && exposed >= 0.0f) {
+      emission = exposed * g_screen_scale;
+    }
+  }
   if (emission > 0.0f) {
     bsdf->set_emission_color(f3(m, "emission", make_float3(1.0f, 1.0f, 1.0f)));
     bsdf->set_emission_strength(emission);
@@ -1253,6 +1268,7 @@ int main(const int argc, const char **argv)
     float measured = 0.0f;
     float3 white = one_float3();
     for (;;) {
+      g_screen_scale = 0.0f; /* (1.0.14: screens that follow the exposure are left out of measuring it) */
       open_session(1.0f, true);
       SessionParams measure_params = sp;
       measure_params.samples = 16;
@@ -1285,6 +1301,7 @@ int main(const int argc, const char **argv)
   }
   std::string error;
   bool written = false;
+  g_screen_scale = exposure > 0.0f ? 1.0f / exposure : 1.0f; /* (1.0.14: screens at their share of white in this exposure) */
   for (;;) {
     open_session(exposure, false);
     BufferParams bp;

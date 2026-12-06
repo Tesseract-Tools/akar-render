@@ -45,6 +45,13 @@ glossy, so a screen still lit the wall round it. From 1.0.13 a reflection with `
 (older Akar, or the tick on): it lights the room, as before. Older packs ignore it and light the
 room.
 
+`emission_exposed="s"` (from 1.0.14; Akar 0.23.2 writes it for a glowing picture that glows like
+a screen and only looks lit): the screen follows the render's exposure, as a photographer exposes
+for a screen, so its picture shows by day or night: its light is `s` × the picture's white (the
+light that the exposure the render is made with shows as white, before Akar's tone curve), times
+its texture. It's left out while the model's brightness is measured. Older packs ignore it and use
+`emission_strength`, the screen's brightness as before.
+
 `glass="1"` (from 1.0.8; Akar 0.13.5 writes it for a plain colour that's see-through): the
 see-through part (1 − `alpha`) is clear, tinted by `color` as much as the surface is glossy (the
 tint of a pane: each face takes its square root, a pane being two faces), with
