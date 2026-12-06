@@ -230,6 +230,15 @@ struct Built {
   int width = 1280, height = 720;
 };
 
+/* 1.0.13: a reflection this sharp (a mirror at 0.02, glass at 0.03) is drawn as a perfect one.
+ * It looks the same, and Cycles then marks its rays as singular: a glow that's only a look
+ * (emission_lights="0") is seen in mirrors and glass that way, and not in the faint sheen every
+ * matte wall and floor has, through which a screen lit the room in 1.0.12. */
+static float sharp_below(const float roughness)
+{
+  return roughness < 0.05f ? 0.0f : roughness;
+}
+
 /* One material's surface, added to a graph: its BSDF's output. <uv_map> names the texture
  * coordinates its pictures use (null: the mesh's own, "UVMap"). */
 static ShaderOutput *add_surface(ShaderGraph *graph, const SceneFile &file, const xml_node &m,
@@ -238,7 +247,7 @@ static ShaderOutput *add_surface(ShaderGraph *graph, const SceneFile &file, cons
 {
   PrincipledBsdfNode *bsdf = graph->create_node<PrincipledBsdfNode>();
   bsdf->set_base_color(f3(m, "color", make_float3(0.8f, 0.8f, 0.8f)));
-  bsdf->set_roughness(f1(m, "roughness", 0.6f));
+  bsdf->set_roughness(sharp_below(f1(m, "roughness", 0.6f)));
   bsdf->set_metallic(f1(m, "metallic", 0.0f));
   bsdf->set_ior(f1(m, "ior", 1.5f));
   bsdf->set_specular_ior_level(f1(m, "specular", 0.5f));
@@ -252,22 +261,34 @@ static ShaderOutput *add_surface(ShaderGraph *graph, const SceneFile &file, cons
       /* 1.0.12: glow as a look, not a light (Akar 0.23.0 writes emission_lights="0" unless the
        * material's "Also lights the room" is ticked; Surya, 6 Dec: a lamp shade or a screen should
        * look lit, and the room's light come from the lights placed in the fittings). It's as bright
-       * as before to the camera, in mirrors and glossy faces and through glass, but throws no light
-       * on walls or floors: a diffuse bounce sees it dark. Absent (older Akar): it lights the room,
-       * as before. (make_material also stops Cycles sampling it as a light.) */
+       * as before to the camera, in mirrors and through glass, but throws no light on walls or
+       * floors. Absent (older Akar): it lights the room, as before. (make_material also stops
+       * Cycles sampling it as a light.)
+       * 1.0.13 (the night test, 6 Dec: a TV at 1 % of its brightness still lit the wall round it):
+       * seen by camera rays, sharp reflections (see sharp_below) and rays through glass, and only on
+       * a path that hasn't bounced off anything matte. 1.0.12 let any glossy ray see it, and the
+       * sheen of a matte wall is glossy, so the wall was lit by it. */
       LightPathNode *path = graph->create_node<LightPathNode>();
       MathNode *seen = graph->create_node<MathNode>();
       seen->set_math_type(NODE_MATH_MAXIMUM);
       graph->connect(path->output("Is Camera Ray"), seen->input("Value1"));
-      graph->connect(path->output("Is Glossy Ray"), seen->input("Value2"));
+      graph->connect(path->output("Is Singular Ray"), seen->input("Value2"));
       MathNode *through = graph->create_node<MathNode>();
       through->set_math_type(NODE_MATH_MAXIMUM);
       graph->connect(seen->output("Value"), through->input("Value1"));
       graph->connect(path->output("Is Transmission Ray"), through->input("Value2"));
+      MathNode *direct = graph->create_node<MathNode>();
+      direct->set_math_type(NODE_MATH_LESS_THAN);
+      direct->set_value2(0.5f);
+      graph->connect(path->output("Diffuse Depth"), direct->input("Value1"));
+      MathNode *shown = graph->create_node<MathNode>();
+      shown->set_math_type(NODE_MATH_MULTIPLY);
+      graph->connect(through->output("Value"), shown->input("Value1"));
+      graph->connect(direct->output("Value"), shown->input("Value2"));
       MathNode *strength = graph->create_node<MathNode>();
       strength->set_math_type(NODE_MATH_MULTIPLY);
       strength->set_value2(emission);
-      graph->connect(through->output("Value"), strength->input("Value1"));
+      graph->connect(shown->output("Value"), strength->input("Value1"));
       graph->connect(strength->output("Value"), bsdf->input("Emission Strength"));
     }
   }
@@ -379,7 +400,7 @@ static ShaderOutput *add_surface(ShaderGraph *graph, const SceneFile &file, cons
        * the view and never bend it back.) */
       GlassBsdfNode *bent = graph->create_node<GlassBsdfNode>();
       bent->set_color(tint);
-      bent->set_roughness(rough);
+      bent->set_roughness(sharp_below(rough));
       bent->set_IOR(ior);
       if (bumps != nullptr) {
         graph->connect(bumps->output("Normal"), bent->input("Normal"));
@@ -394,7 +415,7 @@ static ShaderOutput *add_surface(ShaderGraph *graph, const SceneFile &file, cons
     else {
       GlossyBsdfNode *shine = graph->create_node<GlossyBsdfNode>();
       shine->set_color(one_float3());
-      shine->set_roughness(rough);
+      shine->set_roughness(sharp_below(rough));
       FresnelNode *fresnel = graph->create_node<FresnelNode>();
       /* (Cycles' Fresnel takes a back face for glass to air: past about 42 degrees all of it
        * reflects. As this glass doesn't bend the light, a ray through a pane seen at a slant then

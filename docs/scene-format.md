@@ -36,10 +36,14 @@ writes the material's own colour there).
 
 `emission_lights="0"` (from 1.0.12; Akar 0.23.0 writes it for a glowing material whose "Also
 lights the room" isn't ticked, and for a material lit because its name says it's a lamp): the
-glow is a look, not a light. It's as bright as before to the camera, in glossy reflections and
-mirrors (glossy rays) and through glass (transmission rays), but a diffuse bounce sees it dark, so
-it throws no light on walls or floors, and it isn't sampled as a light. Absent or `"1"` (older
-Akar, or the tick on): it lights the room, as before. Older packs ignore it and light the room.
+glow is a look, not a light. It's as bright as before to the camera, in mirrors and sharp
+reflections (singular rays) and through glass (transmission rays), on a path that hasn't bounced
+off anything matte; anything else sees it dark, so it throws no light on walls or floors, and it
+isn't sampled as a light. (1.0.12 let every glossy ray see it; the faint sheen of a matte wall is
+glossy, so a screen still lit the wall round it. From 1.0.13 a reflection with `roughness` under
+0.05, a mirror's or glass's, is drawn perfectly sharp, so it shows the glow.) Absent or `"1"`
+(older Akar, or the tick on): it lights the room, as before. Older packs ignore it and light the
+room.
 
 `glass="1"` (from 1.0.8; Akar 0.13.5 writes it for a plain colour that's see-through): the
 see-through part (1 − `alpha`) is clear, tinted by `color` as much as the surface is glossy (the
