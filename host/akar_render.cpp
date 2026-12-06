@@ -248,6 +248,28 @@ static ShaderOutput *add_surface(ShaderGraph *graph, const SceneFile &file, cons
   if (emission > 0.0f) {
     bsdf->set_emission_color(f3(m, "emission", make_float3(1.0f, 1.0f, 1.0f)));
     bsdf->set_emission_strength(emission);
+    if (!i1(m, "emission_lights", 1)) {
+      /* 1.0.12: glow as a look, not a light (Akar 0.23.0 writes emission_lights="0" unless the
+       * material's "Also lights the room" is ticked; Surya, 6 Dec: a lamp shade or a screen should
+       * look lit, and the room's light come from the lights placed in the fittings). It's as bright
+       * as before to the camera, in mirrors and glossy faces and through glass, but throws no light
+       * on walls or floors: a diffuse bounce sees it dark. Absent (older Akar): it lights the room,
+       * as before. (make_material also stops Cycles sampling it as a light.) */
+      LightPathNode *path = graph->create_node<LightPathNode>();
+      MathNode *seen = graph->create_node<MathNode>();
+      seen->set_math_type(NODE_MATH_MAXIMUM);
+      graph->connect(path->output("Is Camera Ray"), seen->input("Value1"));
+      graph->connect(path->output("Is Glossy Ray"), seen->input("Value2"));
+      MathNode *through = graph->create_node<MathNode>();
+      through->set_math_type(NODE_MATH_MAXIMUM);
+      graph->connect(seen->output("Value"), through->input("Value1"));
+      graph->connect(path->output("Is Transmission Ray"), through->input("Value2"));
+      MathNode *strength = graph->create_node<MathNode>();
+      strength->set_math_type(NODE_MATH_MULTIPLY);
+      strength->set_value2(emission);
+      graph->connect(through->output("Value"), strength->input("Value1"));
+      graph->connect(strength->output("Value"), bsdf->input("Emission Strength"));
+    }
   }
 
   auto texture_node = [&](const int index, const bool colour) -> ImageTextureNode * {
@@ -431,6 +453,28 @@ static Shader *make_material(Scene *scene, const SceneFile &file, const xml_node
     surface = add_surface(graph.get(), file, m, textures, nullptr);
   }
   graph->connect(surface, graph->output()->input("Surface"));
+  {
+    /* 1.0.12: a material that only looks lit (emission_lights="0", on both sides of a pair) isn't
+     * sampled as a light: it gives none, so samples spent on it would only add noise. */
+    auto looks_only = [](const xml_node &n) {
+      return f1(n, "emission_strength", 0.0f) > 0.0f && !i1(n, "emission_lights", 1);
+    };
+    auto lights = [](const xml_node &n) {
+      return f1(n, "emission_strength", 0.0f) > 0.0f && i1(n, "emission_lights", 1);
+    };
+    bool any_look = false, any_light = false;
+    if (front >= 0 && back >= 0 && front < int(nodes.size()) && back < int(nodes.size())) {
+      any_look = looks_only(nodes[size_t(front)]) || looks_only(nodes[size_t(back)]);
+      any_light = lights(nodes[size_t(front)]) || lights(nodes[size_t(back)]);
+    }
+    else {
+      any_look = looks_only(m);
+      any_light = lights(m);
+    }
+    if (any_look && !any_light) {
+      shader->set_emission_sampling_method(EMISSION_SAMPLING_NONE);
+    }
+  }
   if (front < 0 && i1(m, "water", 0) && i1(m, "glass", 0) == 2) {
     /* 1.0.9: clear water (Akar 0.17's water="1", written as glass that bends the light) colours
      * what's seen through it by how far the light goes in it, as Akar's view does: a pool's floor
